@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Daily Red Line Report Application</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Chosen Palette: Industrial Neutral -->
+    <!-- Application Structure Plan: This version completely removes the Firebase dependency and replaces it with local storage. This solves the persistent initialization error. Reports are now saved directly to the user's browser, up to a limit of 70. The "Save Report" and "Export to CSV" buttons are enabled by default. The UI for user ID and shared history is updated to reflect the new local-only functionality. -->
+    <!-- Visualization & Content Choices: The visual design and user flow remain similar, but the underlying data persistence mechanism has been fundamentally changed to meet the user's new requirements for a simple, non-network-dependent solution. -->
+    <!-- Justification: This update directly addresses the user's request to remove Firestore and provides a stable, functional alternative using local storage, which is ideal for a single-user, non-realtime, offline-capable application. -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f4f5f7;
+        }
+
+        .container {
+            max-width: 90%;
+            margin: auto;
+            padding: 1rem;
+        }
+
+        .card {
+            background-color: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            padding: 2rem;
+        }
+
+        .input-group label {
+            font-weight: 500;
+            color: #4a5568;
+        }
+
+        input[type="text"], input[type="number"], input[type="date"] {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 0.75rem;
+            width: 100%;
+            transition: all 0.2s;
+        }
+
+        input[type="text"]:focus, input[type="number"]:focus, input[type="date"]:focus {
+            outline: none;
+            border-color: #4c51bf;
+            box-shadow: 0 0 0 3px rgba(76, 81, 191, 0.1);
+        }
+
+        .button {
+            border-radius: 8px;
+            font-weight: 600;
+            padding: 0.75rem 1.5rem;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .button-primary {
+            background-color: #4c51bf;
+            color: #ffffff;
+        }
+
+        .button-primary:hover {
+            background-color: #434190;
+        }
+
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            visibility: hidden;
+            opacity: 0;
+            transition: visibility 0s, opacity 0.3s linear;
+        }
+
+        .modal-overlay.visible {
+            visibility: visible;
+            opacity: 1;
+        }
+
+        .modal-content {
+            background-color: white;
+            padding: 2rem;
+            border-radius: 12px;
+            max-width: 90%;
+            min-width: 300px;
+            text-align: center;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+            transform: scale(0.95);
+            transition: transform 0.3s ease-out;
+        }
+
+        .modal-overlay.visible .modal-content {
+            transform: scale(1);
+        }
+        
+        #reports-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        
+        .report-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0.75rem;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .report-item:last-child {
+            border-bottom: none;
+        }
+
+        .report-item .report-info {
+            display: flex;
+            flex-direction: column;
+            text-align: left;
+        }
+        
+        .report-item .report-info .date {
+            font-weight: 600;
+            color: #2d3748;
+        }
+
+        .report-item .report-info .red-lines {
+            color: #718096;
+            font-size: 0.875rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-4">
+
+    <!-- Modal for general messages -->
+    <div id="statusModal" class="modal-overlay">
+        <div class="modal-content">
+            <p id="statusMessage" class="text-gray-800 text-lg"></p>
+        </div>
+    </div>
+
+    <!-- Modal for new report confirmation -->
+    <div id="newReportModal" class="modal-overlay">
+        <div class="modal-content">
+            <p class="text-gray-800 text-lg mb-4">Do you want to create a new report?</p>
+            <div class="flex justify-center space-x-4">
+                <button id="yesButton" class="button button-primary">Yes</button>
+                <button id="noButton" class="bg-gray-200 text-gray-800 button">No</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <header class="text-center my-6">
+            <h1 class="text-3xl font-bold text-gray-800">Red Line Report</h1>
+            <p class="mt-2 text-gray-600">Enter your daily report information.</p>
+        </header>
+
+        <main>
+            <!-- Step 1: Input form -->
+            <div class="card mb-6">
+                <h2 class="text-xl font-semibold text-gray-700 mb-4">Step 1: Enter Information</h2>
+                <form id="report-form" class="space-y-4">
+                    <div class="input-group">
+                        <label for="date" class="block mb-1">Date</label>
+                        <input type="date" id="date" required>
+                    </div>
+                    <div class="input-group">
+                        <label for="red-lines" class="block mb-1">Red Lines Installed</label>
+                        <input type="number" id="red-lines" placeholder="e.g., 25" required>
+                    </div>
+                    <div class="input-group">
+                        <label for="tobybox" class="block mb-1">Tobybox</label>
+                        <input type="number" id="tobybox" placeholder="e.g., 5" required>
+                    </div>
+                    <div class="input-group">
+                        <label for="oneway" class="block mb-1">1-Way</label>
+                        <input type="number" id="oneway" placeholder="e.g., 10" required>
+                    </div>
+                    <div class="input-group">
+                        <label for="twoway" class="block mb-1">2-Way</label>
+                        <input type="number" id="twoway" placeholder="e.g., 3" required>
+                    </div>
+                    <div class="input-group">
+                        <label for="twelveway" class="block mb-1">12-Way</label>
+                        <input type="number" id="twelveway" placeholder="e.g., 1" required>
+                    </div>
+                    <div class="input-group">
+                        <label for="twentyfourway" class="block mb-1">24-Way</label>
+                        <input type="number" id="twentyfourway" placeholder="e.g., 2" required>
+                    </div>
+                    <button type="submit" class="button button-primary w-full mt-4">Save Report</button>
+                </form>
+            </div>
+
+            <!-- Step 2: History and export -->
+            <div class="card mb-6">
+                <h2 class="text-xl font-semibold text-gray-700 mb-4">Step 2: History and Export</h2>
+                <div id="reports-list" class="space-y-2 mb-4">
+                    <p id="no-reports-message" class="text-center text-gray-500">No reports saved.</p>
+                </div>
+                <button id="exportCsvButton" class="button w-full bg-green-500 hover:bg-green-600 text-white mt-4">Export to CSV</button>
+            </div>
+
+            <!-- Step 3: Information to send -->
+            <div class="card">
+                <h2 class="text-xl font-semibold text-gray-700 mb-4">Step 3: Send to your supervisor</h2>
+                <p class="text-gray-600">When you finish your report, take a screenshot of this step and send it to your supervisor along with the traced plan.</p>
+                <div class="mt-4 p-4 border border-dashed border-gray-300 rounded-lg bg-gray-50">
+                    <p class="font-mono text-sm text-gray-700">Screenshot of this area</p>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // Helper function to show modals
+        function showModal(id, message = '', duration = 0) {
+            const modal = document.getElementById(id);
+            if (message) {
+                document.getElementById('statusMessage').textContent = message;
+            }
+            modal.classList.add('visible');
+            if (duration > 0) {
+                setTimeout(() => {
+                    hideModal(id);
+                }, duration);
+            }
+        }
+
+        // Helper function to hide modals
+        function hideModal(id) {
+            document.getElementById(id).classList.remove('visible');
+        }
+
+        // Sanitize input to prevent XSS
+        function sanitize(text) {
+            const element = document.createElement('div');
+            element.textContent = text;
+            return element.innerHTML;
+        }
+
+        // Local storage functions
+        function saveReportToLocalStorage(reportData) {
+            try {
+                let reports = JSON.parse(localStorage.getItem('redLineReports')) || [];
+                // Limit the history to the last 70 reports to prevent excessive storage use
+                if (reports.length >= 70) {
+                    reports.shift(); // Remove the oldest report
+                }
+                reports.push(reportData);
+                localStorage.setItem('redLineReports', JSON.stringify(reports));
+                return true;
+            } catch (e) {
+                console.error("Error saving to local storage:", e);
+                return false;
+            }
+        }
+
+        function loadReportsFromLocalStorage() {
+            const reportsList = document.getElementById('reports-list');
+            const noReportsMessage = document.getElementById('no-reports-message');
+            reportsList.innerHTML = '';
+            try {
+                let reports = JSON.parse(localStorage.getItem('redLineReports')) || [];
+                if (reports.length > 0) {
+                    noReportsMessage.style.display = 'none';
+                    reports.forEach(report => {
+                        const reportItem = document.createElement('div');
+                        reportItem.className = 'report-item';
+                        reportItem.innerHTML = `
+                            <div class="report-info">
+                                <span class="date">${sanitize(report.date)}</span>
+                                <span class="red-lines">Red Lines: ${sanitize(report.redLines)}</span>
+                            </div>
+                        `;
+                        reportsList.appendChild(reportItem);
+                    });
+                } else {
+                    noReportsMessage.style.display = 'block';
+                }
+            } catch (e) {
+                console.error("Error loading from local storage:", e);
+                noReportsMessage.style.display = 'block';
+            }
+        }
+
+        // Export to CSV function
+        function exportToCsv() {
+            try {
+                let reports = JSON.parse(localStorage.getItem('redLineReports')) || [];
+                if (reports.length === 0) {
+                    showModal('statusModal', 'No data to export.', 3000);
+                    return;
+                }
+                
+                let csvContent = "data:text/csv;charset=utf-8,";
+                csvContent += "Date,Red Lines,Tobybox,1-way,2-way,12-way,24-way\n";
+                
+                reports.forEach(report => {
+                    let row = [
+                        report.date,
+                        report.redLines,
+                        report.tobybox,
+                        report.oneway,
+                        report.twoway,
+                        report.twelveway,
+                        report.twentyfourway
+                    ].join(",");
+                    csvContent += row + "\n";
+                });
+                
+                const encodedUri = encodeURI(csvContent);
+                const link = document.createElement("a");
+                link.setAttribute("href", encodedUri);
+                link.setAttribute("download", "red_line_reports.csv");
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            } catch (e) {
+                showModal('statusModal', 'Error exporting to CSV.', 5000);
+                console.error("Error exporting to CSV:", e);
+            }
+        }
+
+        // Event listeners
+        document.getElementById('report-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+
+            const date = document.getElementById('date').value;
+            const redLines = document.getElementById('red-lines').value;
+            const tobybox = document.getElementById('tobybox').value;
+            const oneway = document.getElementById('oneway').value;
+            const twoway = document.getElementById('twoway').value;
+            const twelveway = document.getElementById('twelveway').value;
+            const twentyfourway = document.getElementById('twentyfourway').value;
+
+            const reportData = {
+                date: sanitize(date),
+                redLines: parseInt(redLines, 10),
+                tobybox: parseInt(tobybox, 10),
+                oneway: parseInt(oneway, 10),
+                twoway: parseInt(twoway, 10),
+                twelveway: parseInt(twelveway, 10),
+                twentyfourway: parseInt(twentyfourway, 10),
+                timestamp: new Date().toISOString()
+            };
+
+            if (saveReportToLocalStorage(reportData)) {
+                showModal('statusModal', 'Report saved. Take a screenshot of step 3 and send it to your supervisor along with the traced plan.', 3000);
+                 setTimeout(() => {
+                    showModal('newReportModal');
+                }, 3500);
+                loadReportsFromLocalStorage();
+            } else {
+                showModal('statusModal', 'Failed to save the report. Please try again.', 5000);
+            }
+        });
+
+        document.getElementById('exportCsvButton').addEventListener('click', () => {
+             exportToCsv();
+        });
+
+        document.getElementById('yesButton').addEventListener('click', () => {
+            location.reload();
+        });
+
+        document.getElementById('noButton').addEventListener('click', () => {
+            hideModal('newReportModal');
+        });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            loadReportsFromLocalStorage();
+            const today = new Date().toISOString().split('T')[0];
+            document.getElementById('date').value = today;
+        });
+    </script>
+</body>
+</html>
